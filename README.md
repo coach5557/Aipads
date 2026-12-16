@@ -12,9 +12,10 @@ Each keypad key is set to send `Ctrl+Alt+Shift` plus the character below.
 |-----|--------------|
 | 1 | Fix grammar in the highlighted text |
 | 2 | Explain the highlighted text, using only what it says (English or Thai) |
-| 3 | Start or stop Spotify with a volume fade |
 | 4 | Rewrite the highlighted rough prompt into a clearer one |
-| 5-9 | Free (they only beep) |
+| 6 | Stop or start Spotify with a volume fade |
+| 7 | Stop or start YouTube (any video or audio in Brave) with a volume fade |
+| 3, 5, 8, 9 | Free (they only beep) |
 | 0 | Panic: hide and mute |
 | . | Switch between the 14B and 7B models |
 | Enter | Lock or unlock keys 1-9 and "." (set this key to send Scroll Lock) |

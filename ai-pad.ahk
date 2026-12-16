@@ -78,8 +78,8 @@ if (A_Args.Length = 3 && A_Args[1] = "explain") {
     ExitApp()
 }
 
-if (A_Args.Length = 2 && A_Args[1] = "spotify") {
-    SpotifyToggle(A_Args[2])
+if (A_Args.Length = 3 && A_Args[1] = "media") {
+    MediaToggle(Integer(A_Args[2]), A_Args[3])
     ExitApp()
 }
 
@@ -311,9 +311,9 @@ Pick(win, reply, *) {
 ^!+4:: Guard(() => RunOnSelection(AskImprove, "Improving...", "Improved prompt"))
 ^!+0:: Panic()
 
-; --- Spotify start/stop (Ctrl+Alt+Shift+3). Sent to Spotify only, not to a browser video. ---
-; Spotify's own volume controls (one per audio session), as in the Windows volume mixer.
-SpotifyVolumes() {
+; --- Start/stop: Ctrl+Alt+Shift+6 for Spotify, 7 for YouTube (whatever Brave is playing). ---
+; The volume controls of the chosen apps (1 = Spotify, 2 = Brave), as in the Windows volume mixer.
+AppVolumes(apps) {
     volumes := []
     enumerator := ComObject("{BCDE0395-E52F-467C-8E3D-C4579291692E}", "{A95664D2-9614-4F35-A746-DE8DB63617E6}")
     ComCall(4, enumerator, "int", 0, "int", 1, "ptr*", &ptr := 0)    ; default speakers
@@ -333,7 +333,7 @@ SpotifyVolumes() {
         try name := ProcessGetName(pid)
         catch
             continue
-        if (name = "Spotify.exe")
+        if (name = "Spotify.exe" && apps & 1) || (name = "brave.exe" && apps & 2)
             volumes.Push(ComObjQuery(session, "{87CE5498-68D6-44E5-9215-6DA47EF883D8}"))
     }
     return volumes
@@ -345,23 +345,30 @@ SetLevel(volumes, full, level) {
         ComCall(3, volume, "float", full[index] * level, "ptr", 0)
 }
 
-SpotifyToggle(log := "") {
-    if !ProcessExist("Spotify.exe") {
+MediaHelper(args) {
+    return RunWait('powershell.exe -NoProfile -ExecutionPolicy Bypass -File "' A_ScriptDir '\media-toggle.ps1" ' args, , "Hide")
+}
+
+; Stops the app if it is playing, otherwise starts it. app: 1 = Spotify, 2 = Brave.
+MediaToggle(app, log := "") {
+    code := MediaHelper("status")
+    if (code < 100)
+        return Notify("Windows media controls did not respond")
+    playing := Mod(code - 100, 10) & app, loaded := (code - 100) // 10 & app
+    if !loaded {
+        if (app = 2)
+            return Notify("Nothing to play in Brave. Start the video once, then try again.")
+        if ProcessExist("Spotify.exe")
+            return Notify("Nothing to play. Start a song once, then try again.")
         try Run("spotify:")
         catch
             return Notify("Spotify was not found")
         return Notify("Opening Spotify... press again to play")
     }
-    ; The window title is just "Spotify ..." when paused, and the song name when playing.
-    playing := true
-    DetectHiddenWindows(true)
-    for id in WinGetList("ahk_exe Spotify.exe")
-        if (WinGetClass(id) ~= "^Chrome_WidgetWin_") && (WinGetTitle(id) ~= "^Spotify( Premium| Free)?$")
-            playing := false
 
     volumes := [], full := []
     try {
-        volumes := SpotifyVolumes()
+        volumes := AppVolumes(app)
         for volume in volumes {
             ComCall(4, volume, "float*", &now := 0)
             full.Push(now)
@@ -392,9 +399,9 @@ SpotifyToggle(log := "") {
             Fade(10, -1)    ; full down to silent
         else
             SetLevel(volumes, full, 0)
-        code := RunWait('powershell.exe -NoProfile -ExecutionPolicy Bypass -File "' A_ScriptDir '\spotify-toggle.ps1"', , "Hide")
+        code := MediaHelper((playing ? "pause" : "play") " -Apps " app)
         if code
-            Notify("Spotify did not respond. Play a song in it once, then try again.")
+            Notify("The player did not respond. Play something in it once, then try again.")
         else if playing
             Sleep(500)    ; let it stop before the volume goes back
         else
@@ -402,14 +409,14 @@ SpotifyToggle(log := "") {
     } finally
         SetLevel(volumes, full, 1)    ; never leave Spotify turned down
     if log
-        FileAppend("| was " (playing ? "playing" : "paused") ", code " code ", volumes " volumes.Length " at " (full.Length ? Round(full[1] * 100) : "-") "`n", log)
+        FileAppend("| was " (playing ? "playing" : "paused") ", app " app ", code " code ", volumes " volumes.Length " at " (full.Length ? Round(full[1] * 100) : "-") "`n", log)
 }
 
-^!+3:: Guard(SpotifyToggle)
+^!+6:: Guard(() => MediaToggle(1))
+^!+7:: Guard(() => MediaToggle(2))
 
-; Keys 5-9 have no function yet: a short beep shows the key arrived.
+; Keys 3, 5, 8 and 9 have no function yet: a short beep shows the key arrived.
+^!+3::
 ^!+5::
-^!+6::
-^!+7::
 ^!+8::
 ^!+9:: Guard(() => Chime("key"))
