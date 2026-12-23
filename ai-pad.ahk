@@ -421,3 +421,7 @@ MediaToggle(app, log := "") {
 ^!+5::
 ^!+8::
 ^!+9:: Guard(() => Chime("key"))
+
+; Knob turns (macro group "Spotify"): previous / next track. Keypad sends Ctrl+Alt+Shift+Left / Right.
+^!+Left:: Send("{Media_Prev}")
+^!+Right:: Send("{Media_Next}")
