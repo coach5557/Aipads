@@ -10,17 +10,24 @@ Each keypad key is set to send `Ctrl+Alt+Shift` plus the character below.
 
 | Key | What it does |
 |-----|--------------|
-| 1 | Fix grammar in the highlighted text |
-| 2 | Explain the highlighted text, using only what it says (English or Thai) |
-| 4 | Rewrite the highlighted rough prompt into a clearer one |
+| 1 | Rewrite the highlighted rough prompt into a clearer one |
+| 2 | Fix grammar in the highlighted text |
+| 3 | Explain the highlighted text, using only what it says (English or Thai) |
+| 4, 5, 8 | Free (they only beep) |
 | 6 | Stop or start Spotify with a volume fade |
 | 7 | Stop or start YouTube (any video or audio in Brave) with a volume fade |
-| 3, 5, 8, 9 | Free (they only beep) |
+| 9 | Mute or unmute the microphone |
 | 0 | Panic: hide and mute |
 | . | Switch between the 14B and 7B models |
 | Enter | Lock or unlock keys 1-9 and "." (set this key to send Scroll Lock) |
 
-A low beep means locked, a high beep means unlocked. `0` works either way.
+A sound tells you whether it is locked or unlocked. `0` works either way.
+
+## Knob
+
+Turn the knob for previous / next track, or for volume. Press it to switch: a voice says "Track" or "Volume". Set the knob to Volume up / Volume down in the keypad's software. Change its behavior in `knob-macros.ini`.
+
+The knob code only listens to the MKESPN pad (USB ID `30FA:2350`). For another pad, change the ID in `IsPad` in `ai-pad.ahk`.
 
 ## Setup
 

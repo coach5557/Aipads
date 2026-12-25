@@ -1,5 +1,6 @@
 ﻿#Requires AutoHotkey v2.0
 #SingleInstance Force
+A_MaxHotkeysPerInterval := 1000    ; no warning popup when the knob is spun fast
 
 ; Keypad "." key (macro sends Ctrl+Alt+Shift+.) switches the local AI model.
 Models := ["qwen2.5:14b", "qwen2.5:7b"]
@@ -99,13 +100,17 @@ Locked := false
 
 ; Quiet tones from the .wav files next to this script.
 ; They are read into memory because SoundPlay fails on a folder path this long.
-Chime(name) {
+Chime(name) => PlayWav("beep-" name)
+
+; Returns whether the sound started.
+PlayWav(name) {
     static sounds := Map()
     try {
         if !sounds.Has(name)
-            sounds[name] := FileRead(A_ScriptDir "\beep-" name ".wav", "RAW")
-        DllCall("winmm\PlaySoundW", "ptr", sounds[name], "ptr", 0, "uint", 0x5)    ; from memory, without waiting
+            sounds[name] := FileRead(A_ScriptDir "\" name ".wav", "RAW")
+        return DllCall("winmm\PlaySoundW", "ptr", sounds[name], "ptr", 0, "uint", 0x5)    ; from memory, without waiting
     }
+    return false
 }
 
 Guard(action) {
@@ -236,7 +241,7 @@ AskFix(text) {
     return AskModel(system, text)
 }
 
-; --- Fix grammar: highlight your text, press Ctrl+Alt+Shift+1, click to copy the fix. ---
+; --- Fix grammar: highlight your text, press Ctrl+Alt+Shift+2, click to copy the fix. ---
 GrammarFix() {
     global Popup
     ClosePopup()
@@ -307,9 +312,9 @@ Pick(win, reply, *) {
     Notify("Copied. Paste it with Ctrl+V")
 }
 
-^!+1:: Guard(GrammarFix)
-^!+2:: Guard(() => RunOnSelection(AskExplain, "Explaining...", "Explanation"))
-^!+4:: Guard(() => RunOnSelection(AskImprove, "Improving...", "Improved prompt"))
+^!+2:: Guard(GrammarFix)
+^!+3:: Guard(() => RunOnSelection(AskExplain, "Explaining...", "Explanation"))
+^!+1:: Guard(() => RunOnSelection(AskImprove, "Improving...", "Improved prompt"))
 ^!+0:: Panic()
 
 ; --- Start/stop: Ctrl+Alt+Shift+6 for Spotify, 7 for YouTube (whatever Brave is playing). ---
@@ -416,12 +421,137 @@ MediaToggle(app, log := "") {
 ^!+6:: Guard(() => MediaToggle(1))
 ^!+7:: Guard(() => MediaToggle(2))
 
-; Keys 3, 5, 8 and 9 have no function yet: a short beep shows the key arrived.
-^!+3::
+; Keys 4, 5 and 8 have no function yet: a short beep shows the key arrived.
+^!+4::
 ^!+5::
-^!+8::
-^!+9:: Guard(() => Chime("key"))
+^!+8:: Guard(() => Chime("key"))
 
-; Knob turns (macro group "Spotify"): previous / next track. Keypad sends Ctrl+Alt+Shift+Left / Right.
+^!+9:: Guard(ToggleMic)
+
+; Mute or unmute the Windows default microphone (and the default one for calls), then say which.
+ToggleMic() {
+    mics := []
+    try {
+        devices := ComObject("{BCDE0395-E52F-467C-8E3D-C4579291692E}", "{A95664D2-9614-4F35-A746-DE8DB63617E6}")
+        for role in [0, 2] {    ; 0 = default, 2 = default for calls
+            ComCall(4, devices, "Int", 1, "Int", role, "Ptr*", mic := ComValue(13, 0))
+            DllCall("ole32\CLSIDFromString", "Str", "{5CDF2C82-841E-4546-9722-0CF74078229A}", "Ptr", iid := Buffer(16))
+            ComCall(3, mic, "Ptr", iid, "UInt", 23, "Ptr", 0, "Ptr*", volume := ComValue(13, 0))
+            mics.Push(volume)
+        }
+        ComCall(15, mics[1], "Int*", &muted := 0)
+        for volume in mics
+            ComCall(14, volume, "Int", !muted, "Ptr", 0)
+        ComCall(15, mics[1], "Int*", &nowMuted := 0)
+    } catch {
+        Chime("key")    ; no microphone found
+        return
+    }
+    Chime(nowMuted ? "mic-muted" : "mic-on")
+}
+
+; Previous / next track from the pad's own "Spotify" macros. Keypad sends Ctrl+Alt+Shift+Left / Right.
 ^!+Left:: Send("{Media_Prev}")
 ^!+Right:: Send("{Media_Next}")
+
+; ============================== Knob ==============================
+; Turning the MKESPN pad's knob changes track or volume. Press the knob to switch between the two.
+; The knob must be set to Volume up / Volume down in the Gaming Keyboard app.
+; Volume keys on every other keyboard keep changing the volume. Settings are in knob-macros.ini.
+ini := A_ScriptDir "\knob-macros.ini"
+macros := Map("Volume_Down", IniRead(ini, "Knob", "VolumeDown", "{Media_Prev}"), "Volume_Up", IniRead(ini, "Knob", "VolumeUp", "{Media_Next}"))
+padTime := -1000
+macroMode := IniRead(ini, "Knob", "StartWith", "Macros") != "Volume"
+ticksNeeded := IniRead(ini, "Knob", "TicksPerMacro", "2")
+ticksNeeded := IsInteger(ticksNeeded) ? Max(1, Integer(ticksNeeded)) : 2
+switchSound := IniRead(ini, "Knob", "SwitchSound", "Voice")
+invertVolume := IniRead(ini, "Knob", "InvertVolume", "0") = "1"
+A_IconTip := "AI Magic Pad - knob: " (macroMode ? "Track" : "Volume")
+
+; Listen to media controls (knob turns) and the pad's own signals (knob press)
+for page in [0x0C, 0xFF00] {
+    rid := Buffer(8 + A_PtrSize, 0)
+    NumPut("UShort", page, "UShort", 1, "UInt", 0x100, "Ptr", A_ScriptHwnd, rid)
+    if !DllCall("RegisterRawInputDevices", "Ptr", rid, "UInt", 1, "UInt", rid.Size)
+        MsgBox("Could not listen for the knob. The keys still work.", "AI Magic Pad")
+}
+OnMessage(0xFF, OnRawInput)
+
+OnRawInput(wParam, lParam, *) {
+    global padTime
+    header := 8 + 2 * A_PtrSize, size := 0
+    DllCall("GetRawInputData", "Ptr", lParam, "UInt", 0x10000003, "Ptr", 0, "UInt*", &size, "UInt", header)
+    data := Buffer(Max(size, header + 11), 0)
+    if DllCall("GetRawInputData", "Ptr", lParam, "UInt", 0x10000003, "Ptr", data, "UInt*", &size, "UInt", header, "Int") <= 0
+        return
+    if !IsPad(NumGet(data, 8, "Ptr"))
+        return
+    ; A report starts 8 bytes after the header: 01 = knob turned, 06 60 00 = knob pressed
+    report := NumGet(data, header + 8, "UChar")
+    if report = 1
+        padTime := A_TickCount
+    else if report = 6 && NumGet(data, header + 9, "UShort") = 0x0060
+        SwitchMode()
+}
+
+SwitchMode() {
+    global macroMode := !macroMode
+    A_IconTip := "AI Magic Pad - knob: " (macroMode ? "Track" : "Volume")
+    if switchSound != "0"
+        SetTimer(PlaySwitchSound, -1)
+}
+
+; Sound only: a pop-up window here can minimize a fullscreen game.
+PlaySwitchSound() {
+    if (switchSound = "Voice" && PlayWav("voice-" (macroMode ? "track" : "volume")))
+        return
+    if macroMode {
+        SoundBeep 600, 70
+        SoundBeep 600, 70
+    } else
+        SoundBeep 1000, 90
+}
+
+IsPad(device) {
+    static known := Map()
+    if !device
+        return false
+    if !known.Has(device) {
+        name := Buffer(1024, 0), chars := 512
+        DllCall("GetRawInputDeviceInfoW", "Ptr", device, "UInt", 0x20000007, "Ptr", name, "UInt*", &chars)
+        known[device] := InStr(StrGet(name, "UTF-16"), "VID_30FA&PID_2350") > 0
+    }
+    return known[device]
+}
+
+*Volume_Down::Turned("Volume_Down")
+*Volume_Up::Turned("Volume_Up")
+
+; Counts ticks in one direction. Turning back, or stopping for 1.5 seconds, starts the count again.
+EnoughTicks(key) {
+    static signals := 0, lastKey := "", lastTime := 0
+    if (key != lastKey || A_TickCount - lastTime > 1500)
+        signals := 0
+    lastKey := key, lastTime := A_TickCount
+    if (++signals < ticksNeeded * 2)    ; the pad sends two signals per tick
+        return false
+    signals := 0
+    return true
+}
+
+; Wait a moment for the device report, then run the macro or pass the key on
+Turned(key) => SetTimer(() => Act(key), -30)
+Act(key) {
+    fromPad := A_TickCount - padTime < 120
+    if (macroMode && fromPad && macros[key] != "") {
+        if !EnoughTicks(key)
+            return
+        SendLevel 1    ; lets AutoHotkey hotkeys react to it
+        SendEvent macros[key]
+    } else {
+        if (fromPad && invertVolume)
+            key := key = "Volume_Up" ? "Volume_Down" : "Volume_Up"
+        SendLevel 0
+        SendEvent "{Blind}{" key "}"
+    }
+}
