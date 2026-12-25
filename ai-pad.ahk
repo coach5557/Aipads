@@ -421,10 +421,90 @@ MediaToggle(app, log := "") {
 ^!+6:: Guard(() => MediaToggle(1))
 ^!+7:: Guard(() => MediaToggle(2))
 
-; Keys 4, 5 and 8 have no function yet: a short beep shows the key arrived.
+; Keys 4 and 5 have no function yet: a short beep shows the key arrived.
 ^!+4::
-^!+5::
-^!+8:: Guard(() => Chime("key"))
+^!+5:: Guard(() => Chime("key"))
+
+^!+8:: Guard(Screenshot)
+
+; Saves the monitor that has the active window as a PNG in Pictures\Screenshots, and copies it to the clipboard.
+Screenshot() {
+    ; Real pixels, even when the monitors use different scaling.
+    oldDpi := DllCall("SetThreadDpiAwarenessContext", "ptr", -4, "ptr")
+    try {
+        file := CaptureActiveMonitor()
+        Chime("key")
+    } catch as err
+        Notify("Screenshot failed: " err.Message, 5000)
+    finally
+        if oldDpi
+            DllCall("SetThreadDpiAwarenessContext", "ptr", oldDpi, "ptr")
+}
+
+CaptureActiveMonitor() {
+    ; 2 = the nearest monitor. With no active window, use the one the mouse is on.
+    if window := DllCall("GetForegroundWindow", "ptr")
+        monitor := DllCall("MonitorFromWindow", "ptr", window, "uint", 2, "ptr")
+    else {
+        DllCall("GetCursorPos", "int64*", &point := 0)
+        monitor := DllCall("MonitorFromPoint", "int64", point, "uint", 2, "ptr")
+    }
+    info := Buffer(40, 0), NumPut("uint", 40, info)
+    if !DllCall("GetMonitorInfoW", "ptr", monitor, "ptr", info)
+        throw Error("monitor not found")
+    x := NumGet(info, 4, "int"), y := NumGet(info, 8, "int")
+    w := NumGet(info, 12, "int") - x, h := NumGet(info, 16, "int") - y
+
+    screen := DllCall("GetDC", "ptr", 0, "ptr")
+    memory := DllCall("CreateCompatibleDC", "ptr", screen, "ptr")
+    bitmap := DllCall("CreateCompatibleBitmap", "ptr", screen, "int", w, "int", h, "ptr")
+    previous := DllCall("SelectObject", "ptr", memory, "ptr", bitmap, "ptr")
+    copied := DllCall("BitBlt", "ptr", memory, "int", 0, "int", 0, "int", w, "int", h, "ptr", screen, "int", x, "int", y, "uint", 0x40CC0020)
+    DllCall("SelectObject", "ptr", memory, "ptr", previous)
+    DllCall("DeleteDC", "ptr", memory)
+    DllCall("ReleaseDC", "ptr", 0, "ptr", screen)
+    try {
+        if !copied
+            throw Error("could not read the screen")
+        file := ScreenshotFolder() "\Screenshot " FormatTime(, "yyyy-MM-dd HHmmss") "-" Format("{:03}", A_MSec) ".png"
+        SavePng(bitmap, file)
+        if DllCall("OpenClipboard", "ptr", A_ScriptHwnd) {
+            DllCall("EmptyClipboard")
+            if DllCall("SetClipboardData", "uint", 2, "ptr", bitmap, "ptr")
+                bitmap := 0    ; it belongs to the clipboard now
+            DllCall("CloseClipboard")
+        }
+    } finally
+        if bitmap
+            DllCall("DeleteObject", "ptr", bitmap)
+    return file
+}
+
+; Windows' own Screenshots folder, also when Pictures was moved (to OneDrive, for example).
+ScreenshotFolder() {
+    DllCall("ole32\CLSIDFromString", "wstr", "{B7BEDE81-DF94-4682-A7D8-57A52620B86F}", "ptr", id := Buffer(16))
+    if DllCall("shell32\SHGetKnownFolderPath", "ptr", id, "uint", 0x8000, "ptr", 0, "ptr*", &path := 0)
+        throw Error("Screenshots folder not found")
+    folder := StrGet(path, "UTF-16")
+    DllCall("ole32\CoTaskMemFree", "ptr", path)
+    return folder
+}
+
+SavePng(bitmap, file) {
+    static library := DllCall("LoadLibrary", "str", "gdiplus", "ptr"), token := 0
+    if !token {
+        input := Buffer(24, 0), NumPut("uint", 1, input)
+        if DllCall("gdiplus\GdiplusStartup", "ptr*", &token, "ptr", input, "ptr", 0)
+            throw Error("GDI+ did not start")
+    }
+    if DllCall("gdiplus\GdipCreateBitmapFromHBITMAP", "ptr", bitmap, "ptr", 0, "ptr*", &image := 0)
+        throw Error("could not read the picture")
+    DllCall("ole32\CLSIDFromString", "wstr", "{557CF406-1A04-11D3-9A73-0000F81EF32E}", "ptr", png := Buffer(16))
+    status := DllCall("gdiplus\GdipSaveImageToFile", "ptr", image, "wstr", file, "ptr", png, "ptr", 0)
+    DllCall("gdiplus\GdipDisposeImage", "ptr", image)
+    if status
+        throw Error("could not save " file)
+}
 
 ^!+9:: Guard(ToggleMic)
 

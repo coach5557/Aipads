@@ -13,9 +13,10 @@ Each keypad key is set to send `Ctrl+Alt+Shift` plus the character below.
 | 1 | Rewrite the highlighted rough prompt into a clearer one |
 | 2 | Fix grammar in the highlighted text |
 | 3 | Explain the highlighted text, using only what it says (English or Thai) |
-| 4, 5, 8 | Free (they only beep) |
+| 4, 5 | Free (they only beep) |
 | 6 | Stop or start Spotify with a volume fade |
 | 7 | Stop or start YouTube (any video or audio in Brave) with a volume fade |
+| 8 | Screenshot of the monitor with the active window, saved to Pictures\Screenshots and copied to the clipboard |
 | 9 | Mute or unmute the microphone |
 | 0 | Panic: hide and mute |
 | . | Switch between the 14B and 7B models |
